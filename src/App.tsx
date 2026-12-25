@@ -24,7 +24,7 @@ import { useTransmission } from '@/hooks/use-transmission'
 import { TransmissionClient, RpcError } from '@/lib/rpc'
 import { DemoClient } from '@/lib/demo'
 import { readStored, writeStored } from '@/lib/storage'
-import { authEndpoint, readAuthSession, saveAuthSession } from '@/lib/auth-session'
+import { authEndpoint, bootstrapBasicAuth, hasUrlCredentials, readAuthSession, readUrlBasicCredentials, saveAuthSession } from '@/lib/auth-session'
 import { matches, emptyFilters } from '@/lib/filters'
 import { Statusbar } from '@/components/statusbar'
 import type { Credentials, RpcClient, RpcValues, Server } from '@/lib/types'
@@ -123,13 +123,40 @@ export default function App() {
   const [manage, setManage] = useState(false)
   const [ready, setReady] = useState(false)
   const [demo, setDemo] = useState(new URLSearchParams(location.search).get('demo') === '1')
+  const urlFallbackTried = useRef(false)
   useEffect(() => {
     const controller = new AbortController()
     discoverServer(location.pathname, fetch, AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]))
-      .then(current => { if (!controller.signal.aborted) setServer(current) })
+      .then(async discovered => {
+        if (controller.signal.aborted) return
+        setServer(discovered)
+        const hasMatchedAuth = auth?.endpoint === authEndpoint(discovered)
+        // Docker 独立部署版首屏不返回 401；检测到 URL 凭据时通过 /api/cove-auth 触发浏览器写入 Basic Auth 缓存。
+        if (discovered.managed && !override && !hasMatchedAuth && hasUrlCredentials()) {
+          const urlCreds = readUrlBasicCredentials()
+          const ok = await bootstrapBasicAuth('./api/cove-auth')
+          if (!ok && urlCreds && !controller.signal.aborted) {
+            setAuth(saveAuthSession(discovered, urlCreds))
+          }
+        }
+      })
       .catch(() => {}).finally(() => { if (!controller.signal.aborted) setReady(true) })
     return () => controller.abort()
   }, [])
+  function authenticate() {
+    // 兼容原生替换版前挂反向代理跳过静态页认证、仅保护 RPC 接口的场景。
+    if (!current.managed && !override && !urlFallbackTried.current) {
+      const urlCreds = readUrlBasicCredentials()
+      if (urlCreds) {
+        urlFallbackTried.current = true
+        setAuth(saveAuthSession(current, urlCreds))
+        setEpoch(value => value + 1)
+        return
+      }
+    }
+    setAuth(saveAuthSession(current))
+    setManage(true)
+  }
   function login(auth: Credentials) {
     setAuth(saveAuthSession(current, auth)); setDemo(false); setEpoch(value => value + 1)
   }
@@ -140,5 +167,5 @@ export default function App() {
   if (!ready && !demo) return <div className="loading-list" aria-label="正在读取连接配置"><Skeleton className="h-12 w-full" /></div>
   const current = override ? connectionTarget(override.url, server) : server
   const credentials = auth?.endpoint === authEndpoint(current) ? auth.credentials : undefined
-  return <><ConnectedWorkspace key={`${current.id}:${epoch}:${demo}`} server={current} updates={server.updates} credentials={credentials} demo={demo} onDemo={setDemo} onAuthenticate={() => { setAuth(saveAuthSession(current)); setManage(true) }} onBackend={() => { setManage(false); setBackend(true) }} />{manage && !backend ? <LoginDialog server={current} onLogin={login} onClose={() => setManage(false)} /> : null}<Suspense fallback={null}>{backend ? <BackendDialog server={current} automatic={server} manual={!!override} onSwitch={switchBackend} onClose={() => setBackend(false)} /> : null}</Suspense></>
+  return <><ConnectedWorkspace key={`${current.id}:${epoch}:${demo}`} server={current} updates={server.updates} credentials={credentials} demo={demo} onDemo={setDemo} onAuthenticate={authenticate} onBackend={() => { setManage(false); setBackend(true) }} />{manage && !backend ? <LoginDialog server={current} onLogin={login} onClose={() => setManage(false)} /> : null}<Suspense fallback={null}>{backend ? <BackendDialog server={current} automatic={server} manual={!!override} onSwitch={switchBackend} onClose={() => setBackend(false)} /> : null}</Suspense></>
 }

@@ -58,6 +58,15 @@ export function createApp({ servers = [], root = resolve('dist'), fetcher = fetc
         const server = configured[0]
         sendJson(response, 200, server ? { id: 'current', name: '当前 Transmission', url: '/api/rpc', address: server.url, managed: true, remoteProxy: '/api/remote-rpc', updates: true } : null); return
       }
+      if (url.pathname === '/api/cove-auth' && ['GET', 'HEAD'].includes(request.method)) {
+        // 仅用于触发浏览器把 URL 中的 Basic Auth 凭据写入缓存；不校验密码，避免错误凭据弹出浏览器原生认证框。
+        if (!request.headers.authorization) {
+          response.writeHead(401, { 'WWW-Authenticate': 'Basic realm="Transmission Cove"', 'Cache-Control': 'no-store' })
+          response.end(); return
+        }
+        response.writeHead(204, { 'Cache-Control': 'no-store' })
+        response.end(); return
+      }
       if (url.pathname === '/api/rpc' || url.pathname === '/api/remote-rpc') {
         const remote = url.pathname === '/api/remote-rpc'
         const server = configured[0]

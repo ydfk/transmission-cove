@@ -64,6 +64,20 @@ describe('独立部署代理', () => {
     expect((await fetch(`${base}/api/rpc/unknown`, { method: 'POST' })).status).toBe(404)
     expect(upstream).not.toHaveBeenCalled()
   })
+  it('Basic Auth 引导接口无凭据返回 401，携带凭据返回 204', async () => {
+    const base = await start(vi.fn())
+    const challenge = await fetch(`${base}/api/cove-auth`)
+    expect(challenge.status).toBe(401)
+    expect(challenge.headers.get('www-authenticate')).toBe('Basic realm="Transmission Cove"')
+    expect(challenge.headers.get('cache-control')).toBe('no-store')
+
+    const accepted = await fetch(`${base}/api/cove-auth`, { headers: { Authorization: 'Basic YWxpY2U6cEBzcw==' } })
+    expect(accepted.status).toBe(204)
+    expect(accepted.headers.get('cache-control')).toBe('no-store')
+
+    const headAccepted = await fetch(`${base}/api/cove-auth`, { method: 'HEAD', headers: { Authorization: 'Basic invalid' } })
+    expect(headAccepted.status).toBe(204)
+  })
   it('配置仅允许一个上游且不允许凭据和危险协议', () => {
     expect(() => validateServers([{ id: 'a', name: 'a', url: 'http://a.example' }, { id: 'b', name: 'b', url: 'http://b.example' }])).toThrow('仅支持一个')
     expect(() => validateServers([{ id: 'a', name: 'a', url: 'file:///etc/passwd' }])).toThrow()
